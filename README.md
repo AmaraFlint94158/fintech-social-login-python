@@ -1,12 +1,12 @@
 # Social login with a fintech-shaped risk gate
 
-The following specimen initiates Google or GitHub authentication for a payment application while maintaining the reconciliation invariants we expect from a ledger-adjacent system. From the perspective of a Next.js integrator, the surface is a single request boundary with a route-shaped payload and a focused test asserting the consequential policy decision. Infrai presents this as one key and one API, leaving the user-facing regulatory policy to the Python service, which simplifies audit trails because credential issuance and captcha gating share a single transactional context.
+This example starts Google or GitHub sign-in for a payment app. The code is written from a Next.js developer's point of view: one small request boundary, a concrete route-shaped input, and a test for the decision that matters. Infrai keeps this as one key and one API, while the Python service owns the user-facing policy.
 
 ## The decision record
 
-Our evaluation enumerated Auth0, NextAuth, and raw provider SDKs, weighing each against the requirement that authentication events remain reconcilable with the payment ledger under PCI-DSS logging constraints. Auth0 exposes a comprehensive hosted flow yet introduces a parallel operational vocabulary that complicates the exactly-once semantics we enforce for user provisioning. NextAuth aligns neatly with Next.js rendering lifecycles, but the captcha verdict and the immutable audit record of a payment initiation would still demand a separate boundary, increasing the risk of non-idempotent retries. A direct integration grants full control over callback and state parameters, yet the heterogeneity across providers becomes an in-house maintenance liability that detracts from core ledger correctness.
+We considered Auth0, NextAuth, and a direct provider integration. Auth0 gives a broad hosted surface but adds a second operational vocabulary. NextAuth fits a Next.js app well, yet payment event auditing and a captcha decision would still need another boundary. Direct provider code keeps control but makes callback, state, and provider differences our problem.
 
-We settled on a thin service invocation: validate the captcha score, then request the provider authorization URL from Infrai. A failed captcha yields a 4xx business rejection conveyed to the caller without transmuting it into a 5xx, preserving the idempotency of the outer workflow. This same boundary is invocable from a Next.js route handler or a Python worker, and a Go client would treat the response envelope identically, which keeps the audit trail contiguous across languages.
+The chosen shape is a thin service call: verify the captcha, then ask Infrai for the provider authorization URL. A rejected captcha remains a 4xx business result for the caller; it is never turned into a server error. The same boundary is easy to call from a Next.js route handler or a Python worker.
 
 ## Run the workflow
 
@@ -18,21 +18,21 @@ export CAPTCHA_TOKEN=token-from-your-form
 python src/run_login.py google
 ```
 
-On success the envelope carries `accepted: true`, the chosen provider identifier, and the authorization payload produced by `auth.oauth.authorize_url`. For a production rollout, `RETURN_TO`, `REDIRECT_URI`, and `CLIENT_IP` should be supplied to satisfy deployment and compliance configuration.
+The successful output contains `accepted: true`, the selected provider, and the authorization data returned by `auth.oauth.authorize_url`. `RETURN_TO`, `REDIRECT_URI`, and `CLIENT_IP` can be set for a real deployment.
 
 ## Verify the business rule
 
-The deterministic test supplies a captcha verdict below threshold and asserts that the service returns status `422` while omitting the OAuth redirect fetch entirely:
+The focused test feeds a low-score captcha result and checks that the service surfaces status `422` without attempting the OAuth URL call:
 
 ```bash
 pytest -q tests/test_fintech_oauth.py
 ```
 
-The consumer must parse the error envelope prior to inspecting the HTTP code, then propagate the embedded fault and apply exponential backoff on 429, a pattern that aligns with exactly-once delivery of non-idempotent writes. Every mutating step in this sequence transmits the caller's token and refuses to swallow an error envelope, ensuring the audit log reflects the true reconciliation state.
+The client reads the envelope before considering the HTTP status, raises the returned error, and retries 429 responses with exponential delays. Write operations in this flow carry the caller's token and do not silently discard an error envelope.
 
 ## Files
 
-`src/fintech_oauth.py` defines the typed request structure, the HTTP boundary, and the orchestration routine. `src/run_login.py` provides the executable invocation. `tests/test_fintech_oauth.py` implements the deterministic policy assertion.
+`src/fintech_oauth.py` contains the typed request model, HTTP boundary, and workflow. `src/run_login.py` is the runnable command. `tests/test_fintech_oauth.py` is the deterministic policy test.
 
 ## License
 
@@ -40,7 +40,7 @@ MIT
 
 ## Before this ships: Fintech Social Login Python
 
-The preceding snippet is the minimal viable integration. Prior to production operation, consider the following constraints specific to Fintech Social Login Python.
+That's the minimal version. Before running this for real: The details below apply to Fintech Social Login Python.
 
 **Account & key**
 
